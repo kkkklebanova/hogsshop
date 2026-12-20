@@ -1,0 +1,469 @@
+openapi: 3.0.3
+info:
+  title: Hogsmeade Shop API
+  version: 1.0.0
+  description: REST API книжного и зельеварного магазина Хогсмид.
+servers:
+  - url: http://localhost:8080/api/v1
+components:
+  securitySchemes:
+    UserId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Section:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 100 }
+        description: { type: string, nullable: true, maxLength: 500 }
+        isActive: { type: boolean }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        itemId: { type: string, format: uuid }
+        itemTitle: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 10 }
+        discountPercent: { type: integer, enum: [0, 5, 10] }
+        totalPrice: { type: number, format: double }
+        status: { type: string, enum: [NEW, READY, COMPLETED, CANCELLED] }
+        createdAt: { type: string, format: date-time }
+paths:
+  /health:
+    get:
+      summary: Проверка сервера и PostgreSQL
+      responses:
+        '200': { description: Сервис доступен }
+  /auth/register:
+    post:
+      summary: Регистрация пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email: { type: string, maxLength: 320 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                fullName: { type: string, maxLength: 200 }
+      responses:
+        '201': { description: Аккаунт создан, email не подтверждён }
+        '400': { description: Ошибка валидации }
+        '409': { description: Email уже существует }
+  /auth/confirm-email:
+    post:
+      summary: Подтверждение email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties: { email: { type: string } }
+      responses:
+        '200': { description: Email подтверждён }
+        '404': { description: Аккаунт не найден }
+        '409': { description: Email уже подтверждён }
+  /auth/login:
+    post:
+      summary: Авторизация
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Данные вошедшего аккаунта }
+        '401': { description: Неверные учётные данные }
+        '403': { description: Email не подтверждён или аккаунт заблокирован }
+  /auth/password-reset:
+    post:
+      summary: Сброс пароля подтверждённого аккаунта
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, newPassword]
+              properties:
+                email: { type: string }
+                newPassword: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        '200': { description: Пароль изменён }
+        '403': { description: Email не подтверждён }
+        '404': { description: Аккаунт не найден }
+  /auth/logout:
+    post:
+      security: [{ UserId: [] }]
+      summary: Выход из аккаунта
+      responses:
+        '200': { description: Выход выполнен }
+        '401': { description: Нет активной сессии }
+  /account:
+    get:
+      security: [{ UserId: [] }]
+      summary: Получить текущий аккаунт
+      responses:
+        '200': { description: Данные аккаунта }
+        '401': { description: Не авторизован }
+  /sections:
+    get:
+      summary: Список разделов
+      responses:
+        '200': { description: Массив разделов }
+    post:
+      security: [ { UserId: [ ] } ]
+      summary: Создать раздел (оператор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  example: Книги
+                description:
+                  type: string
+                  example: Книжный отдел магазина Хогсмид
+      responses:
+        '201':
+          description: Раздел создан
+        '400':
+          description: Некорректные данные
+        '403':
+          description: Недостаточно прав
+  /sections/{id}:
+    patch:
+      security: [ { UserId: [ ] } ]
+      summary: Изменить раздел (оператор)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: Зелья и ингредиенты
+                description:
+                  type: string
+                  example: Отдел магических ингредиентов
+      responses:
+        '200':
+          description: Раздел изменён
+        '400':
+          description: Некорректные данные
+        '403':
+          description: Недостаточно прав
+        '404':
+          description: Раздел не найден
+    delete:
+      security: [{ UserId: [] }]
+      summary: Удалить раздел (оператор)
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Раздел удалён }
+        '409': { description: В разделе есть товары }
+  /items:
+    get:
+      summary: Каталог товаров; фильтры sectionId и search
+      parameters:
+        - { in: query, name: sectionId, schema: { type: string, format: uuid } }
+        - { in: query, name: search, schema: { type: string } }
+      responses:
+        '200': { description: Массив товаров }
+    post:
+      security: [ { UserId: [ ] } ]
+      summary: Создать товар (оператор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - sectionId
+                - price
+                - stock
+              properties:
+                name:
+                  type: string
+                  example: Зелье удачи
+                description:
+                  type: string
+                  example: Магическое зелье для привлечения удачи
+                sectionId:
+                  type: string
+                  format: uuid
+                  example: 22222222-2222-4222-8222-222222222202
+                price:
+                  type: number
+                  example: 150.00
+                stock:
+                  type: integer
+                  example: 20
+      responses:
+        '201':
+          description: Товар создан
+        '400':
+          description: Некорректные данные
+        '403':
+          description: Недостаточно прав
+        '409':
+          description: Товар уже существует
+  /items/{id}:
+    patch:
+      security: [ { UserId: [ ] } ]
+      summary: Изменить товар (оператор)
+
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                sectionId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                  maxLength: 200
+                authorOrMaker:
+                  type: string
+                  maxLength: 200
+                price:
+                  type: number
+                  minimum: 0.01
+                stockQuantity:
+                  type: integer
+                  minimum: 0
+                isActive:
+                  type: boolean
+            example:
+              title: Зелье удачи
+              authorOrMaker: Мастерская зелий Хогсмид
+              price: 150
+              stockQuantity: 25
+              isActive: true
+      responses:
+        '200':
+          description: Товар изменён
+        '400':
+          description: Некорректные данные
+        '403':
+          description: Недостаточно прав
+        '500':
+          description: Ошибка базы данных
+
+    delete:
+      security: [{ UserId: [] }]
+      summary: Удалить товар (оператор)
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Товар удалён }
+        '409': { description: Товар используется в заказах }
+  /orders/my:
+    get:
+      security: [{ UserId: [] }]
+      summary: Мои заказы
+      responses:
+        '200': { description: Массив заказов }
+  /orders:
+    get:
+      security: [{ UserId: [] }]
+      summary: Все заказы (оператор), фильтр status
+      parameters: [{ in: query, name: status, schema: { type: string, enum: [NEW, READY, COMPLETED, CANCELLED] } }]
+      responses:
+        '200': { description: Массив заказов }
+    post:
+      security: [{ UserId: [] }]
+      summary: Создать заказ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - itemId
+                - quantity
+              properties:
+                itemId:
+                  type: string
+                  format: uuid
+                  example: 81ab6537-ba9a-46b8-b855-4cacd090b0dc
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  example: 1psql -d hogsmeade
+                accountId:
+                  type: string
+                  format: uuid
+                  description: Необязательно. ID покупателя для оператора.
+      responses:
+        '201': { description: Заказ создан, склад уменьшен }
+        '409': { description: Недостаточно товара }
+  /orders/{id}/cancel:
+    post:
+      security: [{ UserId: [] }]
+      summary: Отменить заказ в статусе NEW
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Заказ отменён, товар возвращён на склад }
+        '409': { description: Заказ нельзя отменить }
+  /orders/{id}/status:
+    patch:
+      security: [{ UserId: [] }]
+      summary: Перевести заказ NEW → READY → COMPLETED (оператор)
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Статус изменён }
+        '409': { description: Недопустимый переход статуса }
+  /accounts/{id}:
+    patch:
+      security: [{ UserId: [] }]
+      summary: Изменить ФИО пользователя
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Данные изменены }
+  /operators:
+    get:
+      security: [{ UserId: [] }]
+      summary: Список операторов (администратор)
+      responses:
+        '200': { description: Массив операторов }
+
+    post:
+      security: [{ UserId: [] }]
+      summary: Создать оператора (администратор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+                - fullName
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: operator1@hogsshop.example
+                password:
+                  type: string
+                  format: password
+                  example: Operator123!
+                fullName:
+                  type: string
+                  example: Иван Иванов
+      responses:
+        '201':
+          description: Оператор создан
+        '400':
+          description: Некорректные входные данные
+        '401':
+          description: Пользователь не авторизован
+        '403':
+          description: Недостаточно прав
+        '409':
+          description: Электронная почта уже используется
+
+
+  /operators/{id}:
+    patch:
+      security: [{ UserId: [] }]
+      summary: Изменить ФИО или пароль оператора
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              maxProperties: 2
+              properties:
+                fullName:
+                  type: string
+                  example: Иван Иванов
+                password:
+                  type: string
+                  format: password
+                  example: NewPassword123!
+              additionalProperties: false
+      responses:
+        '200':
+          description: Оператор изменён
+        '400':
+          description: Некорректные входные данные
+        '401':
+          description: Пользователь не авторизован
+        '403':
+          description: Недостаточно прав
+        '404':
+          description: Оператор не найден
+
+  /operators/{id}/block:
+    post:
+      security: [{ UserId: [] }]
+      summary: Заблокировать оператора
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Оператор заблокирован }
+  /operators/{id}/unblock:
+    post:
+      security: [{ UserId: [] }]
+      summary: Разблокировать оператора
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Оператор разблокирован }
